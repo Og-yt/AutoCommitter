@@ -70,7 +70,7 @@ static void command_finished(GObject *source, GAsyncResult *result, gpointer dat
     if (!g_subprocess_communicate_finish(process, result, &output, &error_output, &error)) {
         char *message = g_strdup_printf("Command execution failed: %s\n", error->message);
         append_output(job->output, message);
-        gtk_label_set_text(GTK_LABEL(job->status_label), "❌ Error");
+        gtk_label_set_text(GTK_LABEL(job->status_label), "[!] Error");
         g_free(message);
         g_clear_error(&error);
         finish_job(job);
@@ -88,7 +88,7 @@ static void command_finished(GObject *source, GAsyncResult *result, gpointer dat
             message = g_strdup("\nThe command terminated abnormally. Subsequent processing has been aborted.\n");
         }
         append_output(job->output, message);
-        gtk_label_set_text(GTK_LABEL(job->status_label), "❌ Failed");
+        gtk_label_set_text(GTK_LABEL(job->status_label), "[!] Failed");
         g_free(message);
         if (job->step == 3) {
             append_output(job->output,
@@ -106,7 +106,7 @@ static void command_finished(GObject *source, GAsyncResult *result, gpointer dat
 static void run_next_command(CommitJob *job)
 {
     static const char *labels[] = { "git status", "git add .", "git commit", "git push" };
-    static const char *emojis[] = { "📋", "✅", "💾", "🚀" };
+    static const char *emojis[] = { "[*]", "[+]", "[-]", "[/]" };
     const char *argv[8] = { "git", "-C", job->path, NULL, NULL, NULL, NULL, NULL };
     GSubprocessLauncher *launcher;
     GSubprocess *process;
@@ -114,7 +114,7 @@ static void run_next_command(CommitJob *job)
 
     if (job->step == G_N_ELEMENTS(labels)) {
         append_output(job->output, "\n✨ All commands have been completed successfully!\n");
-        gtk_label_set_text(GTK_LABEL(job->status_label), "✅ Completed");
+        gtk_label_set_text(GTK_LABEL(job->status_label), "[+] Completed");
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress_bar), 1.0);
         finish_job(job);
         return;
@@ -153,7 +153,7 @@ static void run_next_command(CommitJob *job)
     if (process == NULL) {
         char *message = g_strdup_printf("Cannot launch Git: %s\n", error->message);
         append_output(job->output, message);
-        gtk_label_set_text(GTK_LABEL(job->status_label), "❌ Error");
+        gtk_label_set_text(GTK_LABEL(job->status_label), "[!] Error");
         g_free(message);
         g_clear_error(&error);
         finish_job(job);
@@ -174,17 +174,17 @@ static void commit_clicked(GtkButton *button, gpointer data)
 
     (void)button;
     gtk_text_buffer_set_text(widgets->output, "", -1);
-    gtk_label_set_text(GTK_LABEL(widgets->status_label), "⏳ Validating...");
+    gtk_label_set_text(GTK_LABEL(widgets->status_label), "[/] Validating...");
     
     if (!g_file_test(path, G_FILE_TEST_IS_DIR)) {
-        append_output(widgets->output, "❌ Please specify an existing folder.\n");
-        gtk_label_set_text(GTK_LABEL(widgets->status_label), "❌ Invalid path");
+        append_output(widgets->output, "[!] Please specify an existing folder.\n");
+        gtk_label_set_text(GTK_LABEL(widgets->status_label), "[!] Invalid path");
         g_free(trimmed_message);
         return;
     }
     if (*g_strstrip(trimmed_message) == '\0') {
-        append_output(widgets->output, "❌ Please enter a commit message.\n");
-        gtk_label_set_text(GTK_LABEL(widgets->status_label), "❌ No message");
+        append_output(widgets->output, "[!] Please enter a commit message.\n");
+        gtk_label_set_text(GTK_LABEL(widgets->status_label), "[!] No message");
         g_free(trimmed_message);
         return;
     }
@@ -200,7 +200,7 @@ static void commit_clicked(GtkButton *button, gpointer data)
     gtk_widget_set_sensitive(job->form, FALSE);
     gtk_widget_set_visible(job->progress_bar, TRUE);
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress_bar), 0.0);
-    gtk_label_set_text(GTK_LABEL(widgets->status_label), "🚀 Starting...");
+    gtk_label_set_text(GTK_LABEL(widgets->status_label), "Starting...");
     run_next_command(job);
 }
 
@@ -264,21 +264,11 @@ static void activate(GtkApplication *app, gpointer data)
 
     window = gtk_application_window_new(app);
     gtk_window_set_title(GTK_WINDOW(window), "AutoCommitter");
-    gtk_window_set_default_size(GTK_WINDOW(window), 700, 600);
+    gtk_window_set_default_size(GTK_WINDOW(window), 500, 300);
 
     provider = gtk_css_provider_new();
     gtk_css_provider_load_from_string(provider,
-        "window { background-color: #f5f5f7; }"
-        ".card { background-color: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }"
-        ".header { font-size: 32px; font-weight: bold; color: #1d1d1f; margin-bottom: 8px; }"
-        ".subheader { font-size: 16px; color: #86868b; margin-bottom: 20px; }"
-        ".status-label { font-size: 14px; font-weight: 500; color: #1d1d1f; }"
-        "entry { border-radius: 8px; padding: 10px 12px; border: 1px solid #d5d5d7; background-color: #f5f5f7; }"
-        "button { border-radius: 8px; padding: 10px 24px; background-color: #0071e3; color: white; font-weight: 500; border: none; cursor: pointer; }"
-        "button:hover { background-color: #0077ed; }"
-        "button:active { background-color: #0066e6; }"
-        "progressbar { min-height: 6px; border-radius: 3px; background-color: #e5e5ea; }"
-        "textview { background-color: #f9f9fb; color: #1d1d1f; font-family: monospace; font-size: 11px; padding: 12px; }");
+        "window { background-color: #808080; }");
     gtk_style_context_add_provider_for_display(gdk_display_get_default(),
                                               GTK_STYLE_PROVIDER(provider),
                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
@@ -290,7 +280,7 @@ static void activate(GtkApplication *app, gpointer data)
     gtk_widget_set_margin_end(main_box, 24);
 
     header_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    header_label = gtk_label_new("🔄 AutoCommitter");
+    header_label = gtk_label_new("AutoCommitter");
     gtk_widget_add_css_class(header_label, "header");
     gtk_box_append(GTK_BOX(header_box), header_label);
     
@@ -310,7 +300,7 @@ static void activate(GtkApplication *app, gpointer data)
     gtk_box_append(GTK_BOX(form), path_row);
 
     entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "📁 Folder path");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Folder path");
     gtk_widget_set_hexpand(entry, TRUE);
     gtk_box_append(GTK_BOX(path_row), entry);
     widgets->path_entry = entry;
@@ -323,7 +313,7 @@ static void activate(GtkApplication *app, gpointer data)
     gtk_box_append(GTK_BOX(form), commit_row);
 
     entry = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "💬 Commit message");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Commit message");
     gtk_widget_set_hexpand(entry, TRUE);
     gtk_box_append(GTK_BOX(commit_row), entry);
     widgets->message_entry = entry;
