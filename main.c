@@ -1,0 +1,300 @@
+#include <gtk/gtk.h>
+
+typedef struct {
+    GtkWidget *form;
+    GtkWidget *path_entry;
+    GtkWidget *message_entry;
+    GtkTextBuffer *output;
+} AppWidgets;
+
+typedef struct {
+    GtkWidget *form;
+    GtkTextBuffer *output;
+    char *path;
+    char *message;
+    unsigned int step;
+} CommitJob;
+
+static void append_output(GtkTextBuffer *buffer, const char *text)
+{
+    GtkTextIter end;
+    gtk_text_buffer_get_end_iter(buffer, &end);
+    gtk_text_buffer_insert(buffer, &end, text, -1);
+}
+
+static void finish_job(CommitJob *job)
+{
+    gtk_widget_set_sensitive(job->form, TRUE);
+    g_object_unref(job->form);
+    g_object_unref(job->output);
+    g_free(job->path);
+    g_free(job->message);
+    g_free(job);
+}
+
+static void run_next_command(CommitJob *job);
+
+static void append_command_output(GtkTextBuffer *buffer, GBytes *output)
+{
+    if (output != NULL) {
+        gsize length;
+        const char *bytes = g_bytes_get_data(output, &length);
+        if (length > 0) {
+            char *text = g_utf8_make_valid(bytes, length);
+            append_output(buffer, text);
+            g_free(text);
+        }
+        g_bytes_unref(output);
+    }
+}
+
+static void command_finished(GObject *source, GAsyncResult *result, gpointer data)
+{
+    CommitJob *job = data;
+    GSubprocess *process = G_SUBPROCESS(source);
+    GBytes *output = NULL;
+    GBytes *error_output = NULL;
+    GError *error = NULL;
+
+    if (!g_subprocess_communicate_finish(process, result, &output, &error_output, &error)) {
+        char *message = g_strdup_printf("Command execution failed: %s\n", error->message);
+        append_output(job->output, message);
+        g_free(message);
+        g_clear_error(&error);
+        finish_job(job);
+        return;
+    }
+
+    append_command_output(job->output, output);
+    append_command_output(job->output, error_output);
+
+    if (!g_subprocess_get_successful(process)) {
+        char *message;
+        if (g_subprocess_get_if_exited(process)) {
+            message = g_strdup_printf("\nCommand execution failed (Exit code: %d).\n",
+                                      g_subprocess_get_exit_status(process));
+        } else {
+            message = g_strdup("\nThe command terminated abnormally. Subsequent processing has been aborted.\n");
+        }
+        append_output(job->output, message);
+        g_free(message);
+        if (job->step == 3) {
+            append_output(job->output,
+                          "The commit has already been created. Please check your settings and authentication, then try running `git push` again.\n");
+        }
+        finish_job(job);
+        return;
+    }
+
+    job->step++;
+    run_next_command(job);
+}
+
+static void run_next_command(CommitJob *job)
+{
+    static const char *labels[] = { "git status", "git add .", "git commit", "git push" };
+    const char *argv[8] = { "git", "-C", job->path, NULL, NULL, NULL, NULL, NULL };
+    GSubprocessLauncher *launcher;
+    GSubprocess *process;
+    GError *error = NULL;
+
+    if (job->step == G_N_ELEMENTS(labels)) {
+        append_output(job->output, "\nAll commands have been completed.\n");
+        finish_job(job);
+        return;
+    }
+
+    switch (job->step) {
+    case 0:
+        argv[3] = "status";
+        break;
+    case 1:
+        argv[3] = "add";
+        argv[4] = ".";
+        break;
+    case 2:
+        argv[3] = "commit";
+        argv[4] = "-m";
+        argv[5] = job->message;
+        break;
+    case 3:
+        argv[3] = "push";
+        break;
+    }
+
+    char *heading = g_strdup_printf("\n> %s\n", labels[job->step]);
+    append_output(job->output, heading);
+    g_free(heading);
+
+    launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
+                                         G_SUBPROCESS_FLAGS_STDERR_PIPE);
+    g_subprocess_launcher_setenv(launcher, "GIT_TERMINAL_PROMPT", "0", TRUE);
+    process = g_subprocess_launcher_spawnv(launcher, argv, &error);
+    g_object_unref(launcher);
+    if (process == NULL) {
+        char *message = g_strdup_printf("Cannot launch Git: %s\n", error->message);
+        append_output(job->output, message);
+        g_free(message);
+        g_clear_error(&error);
+        finish_job(job);
+        return;
+    }
+
+    g_subprocess_communicate_async(process, NULL, NULL, command_finished, job);
+    g_object_unref(process);
+}
+
+static void commit_clicked(GtkButton *button, gpointer data)
+{
+    AppWidgets *widgets = data;
+    const char *path = gtk_editable_get_text(GTK_EDITABLE(widgets->path_entry));
+    const char *message = gtk_editable_get_text(GTK_EDITABLE(widgets->message_entry));
+    char *trimmed_message = g_strdup(message);
+    CommitJob *job;
+
+    (void)button;
+    gtk_text_buffer_set_text(widgets->output, "", -1);
+    if (!g_file_test(path, G_FILE_TEST_IS_DIR)) {
+        append_output(widgets->output, "Please specify an existing folder.\n");
+        g_free(trimmed_message);
+        return;
+    }
+    if (*g_strstrip(trimmed_message) == '\0') {
+        append_output(widgets->output, "Please enter a commit message.\n");
+        g_free(trimmed_message);
+        return;
+    }
+    g_free(trimmed_message);
+
+    job = g_new0(CommitJob, 1);
+    job->form = g_object_ref(widgets->form);
+    job->output = g_object_ref(widgets->output);
+    job->path = g_strdup(path);
+    job->message = g_strdup(message);
+    gtk_widget_set_sensitive(job->form, FALSE);
+    run_next_command(job);
+}
+
+static void folder_selected(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GtkEditable *entry = GTK_EDITABLE(data);
+    GError *error = NULL;
+    GFile *folder = gtk_file_dialog_select_folder_finish(
+        GTK_FILE_DIALOG(source), result, &error
+    );
+
+    if (folder != NULL) {
+        char *path = g_file_get_path(folder);
+        if (path != NULL) {
+            gtk_editable_set_text(entry, path);
+            g_free(path);
+        } else {
+            g_warning("Selected folder does not have a local path");
+        }
+        g_object_unref(folder);
+    } else if (!g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)
+               && !g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED)) {
+        g_warning("Folder selection failed: %s", error ? error->message : "unknown error");
+    }
+    g_clear_error(&error);
+    g_object_unref(entry);
+}
+
+static void select_folder(GtkButton *button, gpointer data)
+{
+    GtkWindow *window = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(button)));
+    GtkFileDialog *dialog = gtk_file_dialog_new();
+
+    gtk_file_dialog_set_title(dialog, "Select folder");
+    gtk_file_dialog_set_accept_label(dialog, "Select");
+    gtk_file_dialog_select_folder(dialog, window, NULL, folder_selected, g_object_ref(data));
+    g_object_unref(dialog);
+}
+
+static void activate(GtkApplication *app, gpointer data)
+{
+    GtkWidget *window;
+    GtkWidget *box;
+    GtkWidget *form;
+    GtkWidget *path_row;
+    GtkWidget *commit_row;
+    GtkWidget *entry;
+    GtkWidget *button;
+    GtkWidget *scroll;
+    GtkWidget *output;
+    AppWidgets *widgets = g_new0(AppWidgets, 1);
+
+    (void)data;
+
+    window = gtk_application_window_new(app);
+
+    gtk_window_set_title(GTK_WINDOW(window), "AutoCommitter");
+    gtk_window_set_default_size(GTK_WINDOW(window), 600, 400);
+
+    box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(box, 16);
+    gtk_widget_set_margin_bottom(box, 16);
+    gtk_widget_set_margin_start(box, 16);
+    gtk_widget_set_margin_end(box, 16);
+    form = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_box_append(GTK_BOX(box), form);
+    widgets->form = form;
+
+    path_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(form), path_row);
+
+    entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Folder path");
+    gtk_widget_set_hexpand(entry, TRUE);
+    gtk_box_append(GTK_BOX(path_row), entry);
+    widgets->path_entry = entry;
+
+    button = gtk_button_new_with_label("Select folder");
+    g_signal_connect(button, "clicked", G_CALLBACK(select_folder), entry);
+    gtk_box_append(GTK_BOX(path_row), button);
+
+    commit_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_append(GTK_BOX(form), commit_row);
+
+    entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Commit message");
+    gtk_widget_set_hexpand(entry, TRUE);
+    gtk_box_append(GTK_BOX(commit_row), entry);
+    widgets->message_entry = entry;
+
+    button = gtk_button_new_with_label("Commit");
+    g_signal_connect(button, "clicked", G_CALLBACK(commit_clicked), widgets);
+    gtk_box_append(GTK_BOX(commit_row), button);
+
+    output = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(output), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(output), FALSE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(output), GTK_WRAP_WORD_CHAR);
+    widgets->output = gtk_text_view_get_buffer(GTK_TEXT_VIEW(output));
+    scroll = gtk_scrolled_window_new();
+    gtk_widget_set_vexpand(scroll, TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), output);
+    gtk_box_append(GTK_BOX(box), scroll);
+
+    gtk_window_set_child(GTK_WINDOW(window), box);
+    g_object_set_data_full(G_OBJECT(window), "app-widgets", widgets, g_free);
+    gtk_window_present(GTK_WINDOW(window));
+}
+
+int main(int argc, char **argv)
+{
+    GtkApplication *app;
+
+    app = gtk_application_new(
+        "org.example.application",
+        G_APPLICATION_DEFAULT_FLAGS
+    );
+
+    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+
+    int status = g_application_run(G_APPLICATION(app), argc, argv);
+
+    g_object_unref(app);
+
+    return status;
+}
