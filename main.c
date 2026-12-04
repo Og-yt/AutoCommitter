@@ -1,4 +1,5 @@
 #include <gtk/gtk.h>
+#include <windows.h>
 
 typedef struct {
     GtkWidget *form;
@@ -114,6 +115,7 @@ static void run_next_command(CommitJob *job)
 
     if (job->step == G_N_ELEMENTS(labels)) {
         append_output(job->output, "\nAll commands have been completed successfully!\n");
+        MessageBoxW(NULL, L"All commands have been completed successfully!", L"Message", MB_OK);
         gtk_label_set_text(GTK_LABEL(job->status_label), "[+] Completed");
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress_bar), 1.0);
         finish_job(job);
