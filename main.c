@@ -113,7 +113,7 @@ static void run_next_command(CommitJob *job)
     GError *error = NULL;
 
     if (job->step == G_N_ELEMENTS(labels)) {
-        append_output(job->output, "\n✨ All commands have been completed successfully!\n");
+        append_output(job->output, "\nAll commands have been completed successfully!\n");
         gtk_label_set_text(GTK_LABEL(job->status_label), "[+] Completed");
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(job->progress_bar), 1.0);
         finish_job(job);
