@@ -70,6 +70,7 @@ static void command_finished(GObject *source, GAsyncResult *result, gpointer dat
 
     if (!g_subprocess_communicate_finish(process, result, &output, &error_output, &error)) {
         char *message = g_strdup_printf("Command execution failed: %s\n", error->message);
+        MessageBoxW(NULL, L"Command execution failed", L"Warning", MB_OK);
         append_output(job->output, message);
         gtk_label_set_text(GTK_LABEL(job->status_label), "[!] Error");
         g_free(message);
